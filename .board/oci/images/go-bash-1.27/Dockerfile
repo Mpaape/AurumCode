@@ -1,4 +1,4 @@
-FROM golang:1.27.2-alpine3.24@sha256:f92b6ef800e499660581efdabdf25d9d817a9d124eaf900924f0504e7e27e12d
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868
 
 # AUR-534: toolchain image for every offline Go profile (go-unit-offline-v1,
 # bootstrap-readonly-v1, and the other profiles that only need bash from the
