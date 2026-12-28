@@ -37,3 +37,5 @@ Thumbs.db
 .claude/
 .gemini/
 
+# External review plugins run separately from the engine image.
+plugins/
