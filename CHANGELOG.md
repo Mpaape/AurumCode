@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A revisão local por MCP é opcional: as PRs de card usam o CI do repositório, e a autorrevisão obrigatória do Aurum permanece no lote `dev -> main`.
 - A busca do histórico da PR não dispara manutenção automática do Git em segundo plano a cada rodada; evita a disputa com a limpeza do checkout que derrubava o CI.
 
 - O gate local (`review --base` e o servidor MCP) roda o changelog obrigatório: em `required`, a entrada que a CI reprovaria bloqueia antes do push; em `suggest`, aparece como observação.
