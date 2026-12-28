@@ -12,6 +12,7 @@
 - [Arquitetura: mapa de módulos, fluxo do review, pipeline do gate e pontos de extensão](architecture.md)
 - [Plugin de triagem de CVEs na revisão de PR](https://github.com/Mpaape/AurumCode/tree/main/plugins/cve-triage)
 - [Qualidade e limitações atuais](review-quality.md)
+- [Escopo da revisão e leitura de contexto](pr-review-scope.md)
 - [Desenvolvimento e QA](qa.md)
 - [Changelog obrigatório: entrada por PR e consolidação por release](changelog.md)
 - [Releases: preparar, verificar no consumidor e publicar](releases.md)

@@ -1,33 +1,22 @@
 package analyzer
 
 import (
-	"github.com/Mpaape/AurumCode/internal/grammar"
-
 	"bytes"
 	"compress/zlib"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/Mpaape/AurumCode/pkg/types"
 )
 
-// This file is new. AurumCode's original engine only ever received an
-// already-computed diff from a GitHub pull request payload (see the
-// deleted internal/git/githubclient tree); it never needed to read a git
-// repository directly.
-//
-// Reading a repository has two implementations, selected once in OpenRepo:
+// OpenRepo selects one of two read-only backends:
 //
 //   - When a `git` binary is on PATH, every read goes through it (`git
-//     rev-parse`, `git cat-file`) with the reviewed repository's own
+//     rev-parse`, `git ls-tree`, `git cat-file`) with the reviewed repository's own
 //     directory as cwd, exactly the os/exec approach this card's own text
 //     calls out ("use os/exec para chamar git do host/imagem"). Letting git
 //     itself discover the repository is what makes this correct on a linked
@@ -43,15 +32,8 @@ import (
 //     and the only one tests/fixtures/repos/git-demo (a set of loose
 //     objects, see build-fixture.sh) needs to prove.
 //
-// Both paths return the same information through the same Repo methods, so
-// everything past OpenRepo (ResolveRef, Diff, the tree walk, the line diff
-// in textdiff.go) is written once and is exercised by both: AUR-430's own
-// test suite runs entirely on the pure-Go path (this repository's sandbox
-// has no git), and gitrepo_gitbinary_test.go runs the git-binary path
-// whenever a `git` binary is available to run it with (skipped, never
-// silently passed, when one is not).
-
-// Repo is a read-only handle onto a local git repository.
+// Both paths return the same information through the same Repo methods.
+// The code that builds the diff and classifies changes is shared.
 type Repo struct {
 	// gitBinary is the resolved path to `git`, non-empty when useGitBinary
 	// is true. workDir is the directory git commands run from; git's own
@@ -214,7 +196,7 @@ func (r *Repo) lookupPackedRef(refPath string) (string, bool) {
 }
 
 // git runs `git <args...>` with workDir as its working directory and
-// returns trimmed stdout. Used only on the git-binary path.
+// returns stdout verbatim, including NULs and newlines. Used only on the git-binary path.
 func (r *Repo) git(args ...string) (string, error) {
 	gitArgs := append([]string{"-c", "safe.directory=" + r.workDir}, args...)
 	cmd := exec.Command(r.gitBinary, gitArgs...)
@@ -340,234 +322,6 @@ func (r *Repo) readCommit(sha string) (tree string, parents []string, err error)
 	return tree, parents, nil
 }
 
-type treeEntry struct {
-	mode string
-	name string
-	sha  string
-}
-
-func (r *Repo) readTree(sha string) ([]treeEntry, error) {
-	objType, content, err := r.readObject(sha)
-	if err != nil {
-		return nil, err
-	}
-	if objType != "tree" {
-		return nil, fmt.Errorf("object %s is a %s, not a tree", sha, objType)
-	}
-
-	var entries []treeEntry
-	for len(content) > 0 {
-		sp := bytes.IndexByte(content, ' ')
-		if sp < 0 {
-			return nil, fmt.Errorf("tree %s: malformed entry (no space)", sha)
-		}
-		mode := string(content[:sp])
-		rest := content[sp+1:]
-
-		nul := bytes.IndexByte(rest, 0)
-		if nul < 0 {
-			return nil, fmt.Errorf("tree %s: malformed entry (no NUL)", sha)
-		}
-		name := string(rest[:nul])
-
-		if len(rest) < nul+1+20 {
-			return nil, fmt.Errorf("tree %s: truncated entry id", sha)
-		}
-		entrySHA := hex.EncodeToString(rest[nul+1 : nul+1+20])
-
-		entries = append(entries, treeEntry{mode: mode, name: name, sha: entrySHA})
-		content = rest[nul+1+20:]
-	}
-	return entries, nil
-}
-
-// blobAt is a flattened path -> blob mapping for one commit's tree.
-type blobAt struct {
-	sha  string
-	mode string
-}
-
-// flattenTree walks tree sha recursively, collecting every blob under it
-// keyed by its full slash-separated path relative to the tree root.
-// Submodule entries (mode "160000", gitlink) are skipped: their "sha" names
-// a commit in a different repository, not an object this reader can read.
-func (r *Repo) flattenTree(sha, prefix string, out map[string]blobAt) error {
-	entries, err := r.readTree(sha)
-	if err != nil {
-		return err
-	}
-	for _, e := range entries {
-		path := e.name
-		if prefix != "" {
-			path = prefix + "/" + e.name
-		}
-		switch e.mode {
-		case "40000": // directory
-			if err := r.flattenTree(e.sha, path, out); err != nil {
-				return err
-			}
-		case "160000": // submodule / gitlink: not readable from this object DB.
-			continue
-		default: // "100644", "100755", "120000" (symlink target stored as blob content)
-			out[path] = blobAt{sha: e.sha, mode: e.mode}
-		}
-	}
-	return nil
-}
-
-// TrackedEntry is one path's git metadata at a resolved commit: its blob
-// object id and the git file mode recorded for it. Mode is "100644" or
-// "100755" for an ordinary file, or "120000" for a symlink -- whose blob
-// content is the link target's path, not file content (see flattenTree's
-// own doc). A submodule entry (gitlink, mode "160000") never appears here:
-// it names a commit in a different repository, not an object this reader
-// -- or a caller comparing TrackedFiles against a blob id -- can check.
-type TrackedEntry struct {
-	SHA  string
-	Mode string
-}
-
-// TrackedFiles resolves ref and returns its commit's tree, flattened to a
-// path -> TrackedEntry map, through whichever backend OpenRepo selected for
-// this Repo: the git binary (which reads loose or packed objects alike via
-// `git cat-file`) or the pure-Go loose-object reader (loose objects only).
-// Any object this reader cannot find -- most commonly a loose object that
-// does not exist because the repository has been packed and no git binary
-// is available to read the pack -- is a hard error, never a partial map:
-// a caller that needs "every tracked file, or nothing at all" (AUR-536's
-// clean-checkout proof) can trust a returned map completely, and treat an
-// error as "cannot tell," never as "tracked nothing."
-func (r *Repo) TrackedFiles(ref string) (map[string]TrackedEntry, error) {
-	sha, err := r.ResolveRef(ref)
-	if err != nil {
-		return nil, fmt.Errorf("resolving ref %q: %w", ref, err)
-	}
-	tree, _, err := r.readCommit(sha)
-	if err != nil {
-		return nil, err
-	}
-	flat := make(map[string]blobAt)
-	if err := r.flattenTree(tree, "", flat); err != nil {
-		return nil, err
-	}
-	out := make(map[string]TrackedEntry, len(flat))
-	for path, b := range flat {
-		out[path] = TrackedEntry{SHA: b.sha, Mode: b.mode}
-	}
-	return out, nil
-}
-
-// CommitInfo is one commit message from a reviewed local range. Hash, Subject
-// and Body are raw, untrusted repository text: callers redact before rendering.
-type CommitInfo struct {
-	Hash    string
-	Subject string
-	Body    string
-}
-
-// Commits returns the commit messages in the range baseRef..headRef, newest
-// first. It is read-only: it never writes the repository and never executes
-// commit text. A merge commit's message is included; the walk follows the
-// first parent only when no git binary is available.
-func (r *Repo) Commits(baseRef, headRef string) ([]CommitInfo, error) {
-	baseSHA, err := r.ResolveRef(baseRef)
-	if err != nil {
-		return nil, fmt.Errorf("resolving base ref %q: %w", baseRef, err)
-	}
-	headSHA, err := r.ResolveRef(headRef)
-	if err != nil {
-		return nil, fmt.Errorf("resolving head ref %q: %w", headRef, err)
-	}
-	if r.useGitBinary {
-		return r.commitsViaGit(baseSHA, headSHA)
-	}
-	return r.commitsViaObjects(baseSHA, headSHA)
-}
-
-// commitsViaGit reads the range through `git log`. The unit-separator bytes
-// (0x1f) delimit hash, subject and body; 0x1e separates records.
-func (r *Repo) commitsViaGit(baseSHA, headSHA string) ([]CommitInfo, error) {
-	out, err := r.git("log", "--no-merges", "--format=%H%x1f%s%x1f%b%x1e", baseSHA+".."+headSHA)
-	if err != nil {
-		return nil, fmt.Errorf("reading commit range: %w", err)
-	}
-	var commits []CommitInfo
-	for _, record := range strings.Split(out, "\x1e") {
-		record = strings.Trim(record, "\n")
-		if record == "" {
-			continue
-		}
-		fields := strings.SplitN(record, "\x1f", 3)
-		if len(fields) < 2 {
-			continue
-		}
-		info := CommitInfo{Hash: strings.TrimSpace(fields[0]), Subject: fields[1]}
-		if len(fields) == 3 {
-			info.Body = fields[2]
-		}
-		if info.Hash == "" {
-			continue
-		}
-		commits = append(commits, info)
-	}
-	return commits, nil
-}
-
-// commitsViaObjects walks the first-parent chain from headSHA back to
-// baseSHA, collecting each commit's message. It stops at the base commit, a
-// root commit or a repeated object; no count cuts the range (issue #179).
-func (r *Repo) commitsViaObjects(baseSHA, headSHA string) ([]CommitInfo, error) {
-	var commits []CommitInfo
-	seen := map[string]bool{}
-	for sha := headSHA; sha != "" && sha != baseSHA; {
-		if seen[sha] {
-			break
-		}
-		seen[sha] = true
-		_, parents, err := r.readCommit(sha)
-		if err != nil {
-			return nil, err
-		}
-		msg, err := r.readCommitMessage(sha)
-		if err != nil {
-			return nil, err
-		}
-		subject, body := splitSubjectBody(msg)
-		commits = append(commits, CommitInfo{Hash: sha, Subject: subject, Body: body})
-		if len(parents) == 0 {
-			break
-		}
-		sha = parents[0]
-	}
-	return commits, nil
-}
-
-// readCommitMessage returns the raw commit message (headers stripped) of a
-// commit object. The message is untrusted text.
-func (r *Repo) readCommitMessage(sha string) (string, error) {
-	objType, content, err := r.readObject(sha)
-	if err != nil {
-		return "", err
-	}
-	if objType != "commit" {
-		return "", fmt.Errorf("object %s is a %s, not a commit", sha, objType)
-	}
-	if i := bytes.Index(content, []byte("\n\n")); i >= 0 {
-		return strings.TrimRight(string(content[i+2:]), "\n"), nil
-	}
-	return "", nil
-}
-
-// splitSubjectBody splits a raw commit message into its first line and the
-// remaining body.
-func splitSubjectBody(msg string) (subject, body string) {
-	msg = strings.TrimRight(msg, "\r\n")
-	if i := strings.IndexByte(msg, '\n'); i >= 0 {
-		return strings.TrimRight(msg[:i], "\r"), strings.TrimRight(msg[i+1:], "\r")
-	}
-	return msg, ""
-}
-
 // blobBytes returns a blob's raw content. It deliberately does not convert
 // to string: the caller classifies the raw bytes first (see classifyBlob),
 // so a binary or oversized blob is rejected before anything makes a second,
@@ -581,151 +335,4 @@ func (r *Repo) blobBytes(sha string) ([]byte, error) {
 		return nil, fmt.Errorf("object %s is a %s, not a blob", sha, objType)
 	}
 	return content, nil
-}
-
-// Diff computes the changed-file diff between baseRef and headRef as a
-// types.Diff, in the same shape AnalyzeDiff and the prompt builder already
-// consume. Unchanged files (identical blob SHA on both sides) are omitted,
-// matching how `git diff` itself only reports files that changed. Files are
-// returned sorted by path so the same two commits always produce
-// byte-identical output.
-//
-// A changed file that is binary, or larger than the limits in textdiff.go,
-// is not diffed at all: it is left out of the returned types.Diff -- so no
-// model call is ever made for it -- and reported through the returned
-// notices instead, in the same sorted path order. That is not an error
-// condition; callers print the notices and carry on.
-//
-// The base side is the merge base of baseRef and headRef when they have
-// exactly one, as `git diff base...head`: a branch behind its base is never
-// shown undoing what the base gained since the fork; with several best
-// common ancestors (criss-cross) it starts from the newest, as git does. In
-// a complete clone, unrelated histories compare baseRef's own tree, as
-// before. In a shallow clone a missing merge base is an error
-// (the clone may be cut before the fork point), and so is any failure to
-// read the history: never a silent tree comparison.
-func (r *Repo) Diff(baseRef, headRef string) (*types.Diff, []DiffNotice, error) {
-	baseSHA, err := r.ResolveRef(baseRef)
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolving base ref %q: %w", baseRef, err)
-	}
-	if baseSHA, err = r.forkPoint(baseSHA, headRef); err != nil {
-		return nil, nil, err
-	}
-	baseTree, _, err := r.readCommit(baseSHA)
-	if err != nil {
-		return nil, nil, err
-	}
-	return r.diffTrees(baseTree, headRef)
-}
-
-// DiffFromEmpty is the whole tree of headRef as added files: the diff of a
-// full review (review --completo, #178), with no base commit and no orphan
-// commit written to the repository. Binary and oversized files are notices,
-// as in Diff.
-func (r *Repo) DiffFromEmpty(headRef string) (*types.Diff, []DiffNotice, error) {
-	return r.diffTrees("", headRef)
-}
-
-// diffTrees diffs baseTree (empty for no tree) against headRef's tree.
-func (r *Repo) diffTrees(baseTree, headRef string) (*types.Diff, []DiffNotice, error) {
-	headSHA, err := r.ResolveRef(headRef)
-	if err != nil {
-		return nil, nil, fmt.Errorf("resolving head ref %q: %w", headRef, err)
-	}
-	headTree, _, err := r.readCommit(headSHA)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	before := map[string]blobAt{}
-	after := map[string]blobAt{}
-	if baseTree != "" {
-		if err := r.flattenTree(baseTree, "", before); err != nil {
-			return nil, nil, fmt.Errorf("reading base tree: %w", err)
-		}
-	}
-	if err := r.flattenTree(headTree, "", after); err != nil {
-		return nil, nil, fmt.Errorf("reading head tree: %w", err)
-	}
-
-	paths := map[string]bool{}
-	for p := range before {
-		paths[p] = true
-	}
-	for p := range after {
-		paths[p] = true
-	}
-	sorted := make([]string, 0, len(paths))
-	for p := range paths {
-		sorted = append(sorted, p)
-	}
-	sort.Strings(sorted)
-
-	diff := &types.Diff{}
-	var notices []DiffNotice
-	for _, p := range sorted {
-		oldBlob, hadOld := before[p]
-		newBlob, hasNew := after[p]
-		if hadOld && hasNew && oldBlob.sha == newBlob.sha {
-			continue // unchanged
-		}
-
-		var oldContent, newContent []byte
-		if hadOld {
-			oldContent, err = r.blobBytes(oldBlob.sha)
-			if err != nil {
-				return nil, nil, fmt.Errorf("reading old content of %s: %w", p, err)
-			}
-		}
-		if hasNew {
-			newContent, err = r.blobBytes(newBlob.sha)
-			if err != nil {
-				return nil, nil, fmt.Errorf("reading new content of %s: %w", p, err)
-			}
-		}
-
-		// Classify before splitting into lines. Both sides must be
-		// diffable: a file that turned binary, or that grew past the
-		// limit, is skipped whichever side triggers it.
-		skip := classifyBlob(p, newContent)
-		if skip == "" {
-			skip = classifyBlob(p, oldContent)
-		}
-		if skip != "" {
-			// The side that exists decides the format: the new content, or
-			// the old one of a deleted file.
-			formatContent := newContent
-			if !hasNew {
-				formatContent = oldContent
-			}
-			notices = append(notices, DiffNotice{Path: p, Message: skip, Reason: noticeReason(skip), DeclaredFormat: grammar.DeclaredBinaryFormat(p, formatContent)})
-			continue
-		}
-
-		diff.Files = append(diff.Files, BuildDiffFile(p, string(oldContent), string(newContent)))
-	}
-
-	return diff, notices, nil
-}
-
-// FileAt returns the content of path in the commit ref resolves to, read
-// from the object database (a commit of the history, not the checkout).
-func (r *Repo) FileAt(ref, path string) ([]byte, error) {
-	tracked, err := r.TrackedFiles(ref)
-	if err != nil {
-		return nil, err
-	}
-	entry, ok := tracked[path]
-	if !ok {
-		return nil, fmt.Errorf("%s is not tracked at %s", path, ref)
-	}
-	kind, data, err := r.readObject(entry.SHA)
-	if err != nil {
-		return nil, err
-	}
-	if kind != "blob" {
-		return nil, fmt.Errorf("%s at %s is a %s, not a file", path, ref, kind)
-	}
-	return data, nil
 }
