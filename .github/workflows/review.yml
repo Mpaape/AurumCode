@@ -43,6 +43,11 @@ on:
         required: false
         type: boolean
         default: false
+      cve_triage:
+        description: Run the optional cve-triage plugin and show public advisory IDs in the review job summary.
+        required: false
+        type: boolean
+        default: false
       security:
         description: Include the deterministic security pass.
         required: false
@@ -79,6 +84,9 @@ on:
         type: string
         default: ''
     secrets:
+      CVE_NOW_API_KEY:
+        description: Optional cve.now key used only by the cve-triage plugin.
+        required: false
       LLM_API_KEY:
         description: API key for the configured OpenAI-compatible service.
         required: true
@@ -622,6 +630,19 @@ jobs:
           if [ -s "${RUNNER_TEMP}/aurumcode-out/aurumcode-changelog-output" ]; then
             cat "${RUNNER_TEMP}/aurumcode-out/aurumcode-changelog-output" >> "$GITHUB_OUTPUT"
           fi
+
+      # Independent of the verdict, including when the review found a blocker.
+      # Only the pinned tool checkout supplies code. PR files are data for Trivy.
+      - name: CVE triage (informational)
+        if: ${{ !cancelled() && inputs.cve_triage && (steps.review.outcome == 'success' || steps.review.outcome == 'failure') }}
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: ./.aurumcode-tool/plugins/cve-triage
+        with:
+          repo: .aurumcode-target
+          base: ${{ github.event.pull_request.base.sha }}
+          head: ${{ github.event.pull_request.head.sha }}
+          api-key: ${{ secrets.CVE_NOW_API_KEY }}
 
       # AUR-555: signing runs only after the review step SUCCEEDED, so a
       # rejected (or inconclusive-blocked) review never signs its artifacts.

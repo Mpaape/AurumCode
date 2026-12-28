@@ -35,8 +35,10 @@ jobs:
       fallback_1_provider: ${{ vars.LLM_FALLBACK_1_PROVIDER }}
       fallback_1_model: ${{ vars.LLM_FALLBACK_1_MODEL }}
       security: true
+      cve_triage: true
     # So o que o review usa (menor privilegio), nunca secrets: inherit.
     secrets:
+      CVE_NOW_API_KEY: ${{ secrets.CVE_NOW_API_KEY }}
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
       LLM_FALLBACK_1_API_KEY: ${{ secrets.LLM_FALLBACK_1_API_KEY }}

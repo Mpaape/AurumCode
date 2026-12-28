@@ -66,6 +66,9 @@ jobs:
       - name: Plugin example tests
         run: python3 -I -m unittest discover -s demo/plugins/vvah -v
 
+      - name: CVE triage plugin tests (offline)
+        run: bash tests/acceptance/AUR-627.sh
+
   race:
     name: Race tests in OCI
     runs-on: ubuntu-latest
