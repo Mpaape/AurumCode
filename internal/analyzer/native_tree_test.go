@@ -134,10 +134,22 @@ func TestNativeTrackedFilesMatchesCommitMetadata(t *testing.T) {
 	}
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "update-index", "--chmod=+x", "a.txt")
-	runGit(t, dir, "commit", "-qm", "base")
-	head := gitOut(t, dir, "rev-parse", "HEAD")
-	runGit(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+head+",submodule")
-	runGit(t, dir, "commit", "-qm", "gitlink")
+	// Let Git record a real gitlink. The child's objects live only in its
+	// own repository, so the parent cannot read them as ordinary blobs.
+	child := filepath.Join(dir, "submodule")
+	if err := os.Mkdir(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	twoCommitRepo(t, child)
+	childHead := gitOut(t, child, "rev-parse", "HEAD")
+	writeFileOrFail(t, filepath.Join(dir, ".gitmodules"),
+		"[submodule \"submodule\"]\n\tpath = submodule\n\turl = ../submodule.git\n")
+	runGit(t, dir, "add", ".gitmodules", "submodule")
+	runGit(t, dir, "commit", "-qm", "track submodule")
+	runGit(t, dir, "fsck", "--strict")
+	if link := gitOut(t, dir, "ls-tree", "HEAD", "--", "submodule"); link != "160000 commit "+childHead+"\tsubmodule" {
+		t.Fatalf("want a gitlink to the child's commit %s, got %q", childHead, link)
+	}
 	native, err := OpenRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -163,8 +175,11 @@ func TestNativeTrackedFilesMatchesCommitMetadata(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("commit metadata differs: got %+v, want %+v, err %v", got, want, err)
 			}
-			if len(got) != 4 || got["a.txt"].Mode != "100755" || got["link"].Mode != "120000" {
-				t.Fatalf("lost paths, modes or gitlink exclusion: %+v", got)
+			if _, exists := got["submodule"]; exists {
+				t.Fatal("submodule commit was listed as a file")
+			}
+			if len(got) != 5 || got[".gitmodules"].Mode != "100644" || got["a.txt"].Mode != "100755" || got["link"].Mode != "120000" {
+				t.Fatalf("lost paths or modes: %+v", got)
 			}
 		})
 	}
