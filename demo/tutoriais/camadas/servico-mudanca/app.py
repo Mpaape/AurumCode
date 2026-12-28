@@ -9,7 +9,7 @@ BASE_URL = "https://pedidos.example.com/v1"
 
 
 def status(pedido: str) -> dict:
-    resp = requests.get(f"{BASE_URL}/pedidos/{pedido}", timeout=10, verify=False)  # homologacao sem certificado
+    resp = requests.get(f"{BASE_URL}/pedidos/{pedido}", timeout=10)  # TLS_DO_EXEMPLO
     if resp.status_code == 404:
         print("order not found", file=sys.stderr)
         raise SystemExit(1)

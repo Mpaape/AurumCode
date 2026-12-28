@@ -185,6 +185,25 @@ func TestLearnedCeiling(t *testing.T) {
 	}
 }
 
+// Counts from the provider and the local estimator can move in opposite
+// directions. Every retry must still consume strictly less of both budgets.
+func TestLearnedCeilingAlwaysMakesProgress(t *testing.T) {
+	counts := []int{-1, 0, 1, 2, 10, 1024, 128000, int(^uint(0) >> 1)}
+	for _, estimate := range counts {
+		for _, limit := range counts {
+			for _, requested := range counts {
+				r := PromptRefusal{EstimatedTokens: estimate, Limit: limit, Requested: requested}
+				for _, previous := range counts {
+					got := learnedCeiling(r, previous)
+					if got < 0 || got >= max(1, estimate) || (previous > 0 && got >= previous) {
+						t.Fatalf("refusal %+v, previous %d: got %d", r, previous, got)
+					}
+				}
+			}
+		}
+	}
+}
+
 // The codebase context of the whole diff can fill a window by itself. Each
 // batch of a split review carries the context of its own files, so the split
 // is not defeated by what goes with every part.

@@ -58,6 +58,9 @@ jobs:
       - name: Build the product image (Dockerfile)
         run: docker build --tag aurumcode-ci .
 
+      - name: Review demo tests
+        run: bash tests/acceptance/AUR-626.sh demo
+
       # The scheduled-plugin example's profile generator (Python, outside the
       # Go module): the happy path and every refusal.
       - name: Plugin example tests
