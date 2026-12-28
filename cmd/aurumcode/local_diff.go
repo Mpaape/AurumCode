@@ -17,10 +17,6 @@ import (
 	"github.com/Mpaape/AurumCode/pkg/types"
 )
 
-// computeDiff reads the diff between base and HEAD directly from the git
-// object database at repoRoot. See internal/analyzer/gitrepo.go for why
-// this reads git's on-disk format in pure Go instead of shelling out to a
-// `git` binary.
 // diffPaths returns the changed file paths of diff, in file order, for
 // config.WrapProvider and PathInstructionsProvider's applyTo matching. A
 // nil diff (never actually produced by computeDiff, but kept defensive
@@ -36,6 +32,9 @@ func diffPaths(diff *types.Diff) []string {
 	return paths
 }
 
+// computeDiff reads base...HEAD, preserving the full context of changed
+// files on both repository backends. Native Git metadata enumeration does
+// not change the diff or replace the codebase dependency-context pass.
 func computeDiff(repoRoot, base string) (*types.Diff, []analyzer.DiffNotice, error) {
 	repo, err := analyzer.OpenRepo(repoRoot)
 	if err != nil {
@@ -74,7 +73,7 @@ func computeFullDiff(repoRoot string) (*types.Diff, []analyzer.DiffNotice, error
 }
 
 // localRangeCommits reads the commit messages of base..HEAD from the local
-// repository through the read-only analyzer (gitrepo.go's Commits). The
+// repository through the read-only analyzer (Repo.Commits). The
 // returned text is raw untrusted repository content; buildChangelogSection
 // redacts it before rendering.
 func localRangeCommits(repoRoot, base string) ([]changelog.Commit, error) {
@@ -113,7 +112,7 @@ func localRangeCommits(repoRoot, base string) ([]changelog.Commit, error) {
 // is spelled, so a real repository behaves the same way regardless of
 // which backend OpenRepo selected. Only the two prefixes
 // analyzer.Repo.Diff itself always wraps with ("resolving base ref %q: " /
-// "resolving head ref %q: ", gitrepo.go) are recognized, and only when the
+// "resolving head ref %q: ", commitdiff.go) are recognized, and only when the
 // wrapped cause looks like "no such ref" specifically: any other Diff
 // failure (a corrupted tree, an ambiguous parent count, and the like) is
 // not concretely measured by this card's dogfooding and keeps its

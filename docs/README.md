@@ -11,6 +11,7 @@
 - [Gate corporativo: SAST, SBOM, inventário e assinatura (guia e demonstração)](gate-corporativo.md)
 - [Arquitetura: mapa de módulos, fluxo do review, pipeline do gate e pontos de extensão](architecture.md)
 - [Qualidade e limitações atuais](review-quality.md)
+- [Escopo da revisão e leitura de contexto](pr-review-scope.md)
 - [Desenvolvimento e QA](qa.md)
 - [Changelog obrigatório: entrada por PR e consolidação por release](changelog.md)
 - [Releases: preparar, verificar no consumidor e publicar](releases.md)
