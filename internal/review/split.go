@@ -189,26 +189,27 @@ func ProviderTokens(estimated int) int {
 // smaller than the refused prompt and than the previous ceiling, which is
 // what ends the loop. Zero means nothing smaller is left.
 func learnedCeiling(refusal PromptRefusal, previous int) int {
-	next := refusal.EstimatedTokens / 2
-	switch {
-	case refusal.Limit > 0 && refusal.Requested > refusal.Limit:
-		next = int(float64(refusal.EstimatedTokens) * float64(refusal.Limit) / float64(refusal.Requested) * promptMargin)
-	case refusal.Limit > 0 && refusal.Requested == 0:
-		// The provider said its window but not the size it counted (a
-		// request larger than the tokens per minute allowed): the window's
-		// share, as for a declared window, is the ceiling.
-		next = windowShare(refusal.Limit)
-	}
-	if next >= refusal.EstimatedTokens {
-		next = refusal.EstimatedTokens - 1
-	}
-	if previous > 0 && next >= previous {
-		next = previous / 2
-	}
-	if next < 0 {
+	if refusal.EstimatedTokens <= 1 {
 		return 0
 	}
-	return next
+	next := min(refusedWindowShare(refusal), refusal.EstimatedTokens-1)
+	if previous > 0 && next >= previous {
+		return previous / 2
+	}
+	return max(0, next)
+}
+
+// refusedWindowShare uses the observed token ratio only for a measured
+// overflow. An unknown window or contradictory counts warrant a halving.
+func refusedWindowShare(refusal PromptRefusal) int {
+	switch {
+	case refusal.Limit > 0 && refusal.Requested > refusal.Limit:
+		return int(float64(refusal.EstimatedTokens) * float64(refusal.Limit) / float64(refusal.Requested) * promptMargin)
+	case refusal.Limit > 0 && refusal.Requested == 0:
+		return windowShare(refusal.Limit)
+	default:
+		return refusal.EstimatedTokens / 2
+	}
 }
 
 // explainNoRoom says what happened when the loop ended because even the

@@ -60,6 +60,9 @@ jobs:
 
       # The scheduled-plugin example's profile generator (Python, outside the
       # Go module): the happy path and every refusal.
+      - name: Review demo tests
+        run: bash tests/acceptance/AUR-626.sh demo
+
       - name: Plugin example tests
         run: python3 -I -m unittest discover -s demo/plugins/vvah -v
 

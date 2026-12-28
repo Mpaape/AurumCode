@@ -60,17 +60,17 @@ func pluginSubcommand() subcommand {
 }
 
 func runPlugin(args []string, stdout, stderr io.Writer, filter *redaction.Filter) int {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		if exit, ok := parseSubcommandFlags("plugin", flag.NewFlagSet("plugin", flag.ContinueOnError), args, stdout, stderr); !ok {
-			return exit
-		}
+	var verb string
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		verb, args = args[0], args[1:]
+	}
+	fs, fl := newPluginFlagSet()
+	if exit, ok := parseSubcommandFlags("plugin", fs, args, stdout, stderr); !ok {
+		return exit
+	}
+	if verb == "" {
 		fmt.Fprintln(stderr, "aurumcode plugin: missing verb (list, ingest, destino or issues)")
 		return 2
-	}
-	verb := args[0]
-	fs, fl := newPluginFlagSet()
-	if exit, ok := parseSubcommandFlags("plugin", fs, args[1:], stdout, stderr); !ok {
-		return exit
 	}
 	if fs.NArg() > 0 {
 		fmt.Fprintf(stderr, "aurumcode plugin: unexpected argument %q\n", fs.Arg(0))
