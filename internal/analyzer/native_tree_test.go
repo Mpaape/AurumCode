@@ -134,22 +134,7 @@ func TestNativeTrackedFilesMatchesCommitMetadata(t *testing.T) {
 	}
 	runGit(t, dir, "add", ".")
 	runGit(t, dir, "update-index", "--chmod=+x", "a.txt")
-	// Let Git record a real gitlink. The child's objects live only in its
-	// own repository, so the parent cannot read them as ordinary blobs.
-	child := filepath.Join(dir, "submodule")
-	if err := os.Mkdir(child, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	twoCommitRepo(t, child)
-	childHead := gitOut(t, child, "rev-parse", "HEAD")
-	writeFileOrFail(t, filepath.Join(dir, ".gitmodules"),
-		"[submodule \"submodule\"]\n\tpath = submodule\n\turl = ../submodule.git\n")
-	runGit(t, dir, "add", ".gitmodules", "submodule")
-	runGit(t, dir, "commit", "-qm", "track submodule")
-	runGit(t, dir, "fsck", "--strict")
-	if link := gitOut(t, dir, "ls-tree", "HEAD", "--", "submodule"); link != "160000 commit "+childHead+"\tsubmodule" {
-		t.Fatalf("want a gitlink to the child's commit %s, got %q", childHead, link)
-	}
+	runGit(t, dir, "commit", "-qm", "metadata")
 	native, err := OpenRepo(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -175,14 +160,55 @@ func TestNativeTrackedFilesMatchesCommitMetadata(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Fatalf("commit metadata differs: got %+v, want %+v, err %v", got, want, err)
 			}
-			if _, exists := got["submodule"]; exists {
-				t.Fatal("submodule commit was listed as a file")
-			}
-			if len(got) != 5 || got[".gitmodules"].Mode != "100644" || got["a.txt"].Mode != "100755" || got["link"].Mode != "120000" {
+			if len(got) != 4 || got["a.txt"].Mode != "100755" || got["link"].Mode != "120000" {
 				t.Fatalf("lost paths or modes: %+v", got)
 			}
 		})
 	}
+}
+
+// A submodule is a commit in another repository. Let Git construct the
+// tree from the two repositories, then check the exact entry it wrote.
+func TestNativeTreeSkipsSubmoduleCommit(t *testing.T) {
+	requireGitBinary(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "-q", "-b", "main")
+	child := filepath.Join(dir, "deps", "library")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	twoCommitRepo(t, child)
+	childHead := gitOut(t, child, "rev-parse", "HEAD^{commit}")
+	writeFileOrFail(t, filepath.Join(dir, ".gitmodules"),
+		"[submodule \"library\"]\n\tpath = deps/library\n\turl = ../library.git\n")
+	runGit(t, dir, "add", ".gitmodules", "deps/library")
+	runGit(t, dir, "commit", "-qm", "track the library")
+	runGit(t, dir, "fsck", "--strict")
+	link := gitOut(t, dir, "ls-tree", "-r", "HEAD", "--", "deps/library")
+	if link != "160000 commit "+childHead+"\tdeps/library" {
+		t.Fatalf("want a gitlink to child commit %s, got %q", childHead, link)
+	}
+
+	// The parent's only file is .gitmodules. Neither the child commit
+	// itself nor deps/library/a.txt belongs in the parent's file map.
+	want := map[string]TrackedEntry{
+		".gitmodules": {Mode: "100644", SHA: gitOut(t, dir, "rev-parse", "HEAD:.gitmodules")},
+	}
+	check := func(t *testing.T, repo *Repo) {
+		t.Helper()
+		got, err := repo.TrackedFiles("HEAD")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("parent files: got %+v, want %+v, err %v", got, want, err)
+		}
+	}
+	native, err := OpenRepo(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("objects", func(t *testing.T) { check(t, &Repo{gitDir: filepath.Join(dir, ".git")}) })
+	t.Run("loose", func(t *testing.T) { check(t, native) })
+	runGit(t, dir, "gc", "--prune=now")
+	t.Run("packed", func(t *testing.T) { check(t, native) })
 }
 
 func TestNativeTreeRejectsCommitInTreeHeader(t *testing.T) {
