@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -149,39 +148,71 @@ func TestFetchPRRangeWithoutCommonAncestorFails(t *testing.T) {
 }
 
 // A fetch must not leave automatic maintenance racing with the caller's
-// teardown. Trace only the script, so fixture setup cannot satisfy this check.
+// teardown. A wrapper logs the fetch arguments from the script itself, so
+// fixture setup and trace formats cannot affect the assertion.
 func TestFetchPRRangeDoesNotStartAutomaticMaintenance(t *testing.T) {
-	src := longOrigin(t, 50, 0)
-	trace := filepath.Join(t.TempDir(), "trace.json")
-	_, _, _, out, err := runFetchPRRange(t, src, "GIT_TRACE2_EVENT="+trace)
-	if err == nil || !strings.Contains(out, "não têm ancestral comum") {
-		t.Fatalf("unrelated histories: %v\n%s", err, out)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git binary not on PATH")
 	}
-	raw, err := os.ReadFile(trace)
+	realGit, err = filepath.Abs(realGit)
 	if err != nil {
 		t.Fatal(err)
 	}
+	tools := t.TempDir()
+	wrapper := filepath.Join(tools, "git")
+	const wrapperScript = `#!/bin/sh
+is_fetch=0
+for arg in "$@"; do
+	if [ "$arg" = "fetch" ]; then is_fetch=1; break; fi
+done
+if [ "$is_fetch" = 1 ]; then
+	for arg in "$@"; do printf '%s\n' "$arg" >> "$GIT_FETCH_LOG"; done
+	printf '%s\n' "--" >> "$GIT_FETCH_LOG"
+fi
+exec "$REAL_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(wrapperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "fetch-args.log")
+	src := longOrigin(t, 50, 0)
+	_, _, _, out, err := runFetchPRRange(t, src,
+		"PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"REAL_GIT="+realGit,
+		"GIT_FETCH_LOG="+logPath,
+	)
+	if err == nil || !strings.Contains(out, "não têm ancestral comum") {
+		t.Fatalf("unrelated histories: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		t.Fatal("script did not call git fetch")
+	}
 	fetches := 0
-	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte("\n")) {
-		var event struct {
-			Event string   `json:"event"`
-			Argv  []string `json:"argv"`
+	for _, block := range strings.Split(strings.TrimSuffix(string(raw), "--\n"), "--\n") {
+		args := strings.Split(strings.TrimSuffix(block, "\n"), "\n")
+		hasFetch, hasNoAuto := false, false
+		for _, arg := range args {
+			if arg == "fetch" {
+				hasFetch = true
+			}
+			if arg == "--no-auto-maintenance" {
+				hasNoAuto = true
+			}
 		}
-		if err := json.Unmarshal(line, &event); err != nil {
-			t.Fatal(err)
+		if !hasFetch {
+			t.Fatalf("wrapper recorded a git invocation that is not a fetch: %q", args)
 		}
-		if event.Event == "start" && strings.Contains(" "+strings.Join(event.Argv, " ")+" ", " fetch ") {
-			fetches++
-		}
-		if event.Event != "child_start" {
-			continue
-		}
-		args := " " + strings.Join(event.Argv, " ") + " "
-		if strings.Contains(args, " --auto ") && (strings.Contains(args, " maintenance ") || strings.Contains(args, " gc ")) {
-			t.Errorf("fetch started automatic maintenance that can outlive the script: %v", event.Argv)
+		fetches++
+		if !hasNoAuto {
+			t.Errorf("git fetch without --no-auto-maintenance: %q", args)
 		}
 	}
 	if fetches == 0 {
-		t.Fatal("trace recorded no fetch; maintenance check did not exercise the script")
+		t.Fatal("script did not call git fetch")
 	}
 }
