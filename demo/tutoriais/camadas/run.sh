@@ -25,10 +25,21 @@ camada_de() {
   if grep -qF -- "$1" <<<"$LAST_OUT"; then echo "$1: $2"; else echo "ERRO: achado ausente: $1"; return 1; fi
 }
 
+# A violacao de TLS so faz parte do diff descartavel lido pelo revisor.
+# O cliente distribuido no tutorial usa a verificacao padrao do requests.
+repo_camadas() {
+  tut_repo "$1" "$2"
+  tgit checkout -q -b feature
+  sed 's/)  # TLS_DO_EXEMPLO$/, verify=False)  # homologacao sem certificado/' \
+    "$HERE/servico-mudanca/app.py" > "$TUT_WORK/app.py"
+  tgit add app.py
+  tgit commit -q -m "feature: servico-mudanca"
+}
+
 # 1. As tres camadas no mesmo parecer: cada achado cita a regra do seu
 # repositorio; o da camada de padroes ganha o rotulo da camada.
 caso_tres_camadas() {
-  tut_repo tres-camadas servico servico-mudanca
+  repo_camadas tres-camadas servico
   TUT_FIXTURE=fixture-llm.json
   TUT_POLICY=security-policy
   padroes devops-policy
@@ -43,7 +54,7 @@ caso_tres_camadas() {
 
 # 2. O servico declara gate mais frouxo e ignore, e a politica vence.
 caso_servico_nao_afrouxa() {
-  tut_repo servico-nao-afrouxa servico-afrouxa servico-mudanca
+  repo_camadas servico-nao-afrouxa servico-afrouxa
   TUT_FIXTURE=fixture-llm.json
   TUT_POLICY=
   padroes devops-policy
@@ -73,7 +84,7 @@ caso_mesmo_nome() {
 
 # Falha: a camada de padroes com gate declarado e recusada (fail-closed).
 caso_padroes_com_gate() {
-  tut_repo padroes-com-gate servico servico-mudanca
+  repo_camadas padroes-com-gate servico
   TUT_FIXTURE=fixture-llm.json
   TUT_POLICY=
   padroes devops-policy-com-gate
@@ -81,4 +92,6 @@ caso_padroes_com_gate() {
   expect_rc 1 "a camada de padroes com gate e recusada antes de qualquer chamada ao modelo"
 }
 
-tut_main "$@"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  tut_main "$@"
+fi

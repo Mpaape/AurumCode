@@ -16,6 +16,7 @@ a análise determinística roda offline, sem nenhuma credencial.
 - **[Assinatura](docs/tutorials/assinatura.md)**: `aurumcode sign` sela o inventário e a imagem e prova que nada foi alterado depois.
 - **[Inventário ampliado](docs/tutorials/xbom.md)**: o xBOM registra também como o software foi construído e que criptografia ele usa.
 - **[Dependências vulneráveis](docs/configuration.md#dependencias-do-pr-dependencies)**: aponta biblioteca com falha conhecida, pacote malicioso ou licença proibida, em cada pull request e em varredura agendada.
+- **[Plugin de triagem de CVEs](plugins/cve-triage/README.md)**. Compare os manifestos da PR com a base e veja a prioridade de correção no resumo do Actions.
 - **[Consulta do agente de IA](docs/tutorials/agente.md)**: seu agente de código (Claude Code, Codex e outros) consulta o Aurum pelo protocolo MCP antes de abrir a pull request.
 - **[Changelog](docs/tutorials/changelog.md)**: o Aurum não faz nada (`off`), sugere a entrada do changelog (`suggest`) ou exige a entrada (`required`).
 - **[Melhoria contínua](docs/tutorials/realimentacao.md)**: propõe ajustes de regras a partir do uso real, e uma pessoa aprova cada ajuste.

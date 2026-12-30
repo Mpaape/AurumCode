@@ -2,8 +2,15 @@
 
 ## Unreleased
 
+- O teste do histórico raso confere nos argumentos do `git fetch` que o script usa `--no-auto-maintenance`, sem depender do formato do trace.
+- O plugin opcional `cve_triage` compara manifestos da PR com a base e consulta o cve.now por ID público. Trivy com falha, relatório inválido ou cópia incompleta de manifestos deixa a triagem inconclusiva, sem alterar o parecer ou o gate.
+- A revisão local por MCP é opcional: as PRs de card usam o CI do repositório, e a autorrevisão obrigatória do Aurum permanece no lote `dev -> main`.
+- A busca do histórico da PR não dispara manutenção automática do Git em segundo plano a cada rodada; evita a disputa com a limpeza do checkout que derrubava o CI.
+
 - O gate local (`review --base` e o servidor MCP) roda o changelog obrigatório: em `required`, a entrada que a CI reprovaria bloqueia antes do push; em `suggest`, aparece como observação.
+- O comando `plugin` explica a falta do verbo, o limite do modelo diminui a cada nova tentativa e a demonstração aceita barras finais na URL do serviço.
 - Com analistas, a passada que fica sem rodada com ferramenta não lista mais ferramentas que não recebeu: o terminal e a auditoria (`not_offered`) dizem que nada foi oferecido e por quê.
+- A enumeração de árvores do Git usa menos processos e continua ignorando os arquivos internos de submódulos. O diff, o contexto dos arquivos alterados e a verificação de integridade do checkout são preservados.
 
 ## 2.3.0 - 2026-10-18
 

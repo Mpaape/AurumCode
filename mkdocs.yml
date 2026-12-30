@@ -82,6 +82,7 @@ nav:
   - Como funciona:
     - Arquitetura: architecture.md
     - Estendendo o Aurum: extensao.md
+    - Escopo da revisão: pr-review-scope.md
     - Qualidade do review: review-quality.md
     - Benchmark: benchmark.md
     - QA no consumidor: qa.md

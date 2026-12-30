@@ -92,7 +92,7 @@ func longOrigin(t *testing.T, commits, behind int) string {
 
 // runFetchPRRange clones the pull request with depth 1, as the workflow
 // checkout does, and runs the script on it.
-func runFetchPRRange(t *testing.T, src string) (string, string, string, string, error) {
+func runFetchPRRange(t *testing.T, src string, extraEnv ...string) (string, string, string, string, error) {
 	t.Helper()
 	script := fetchPRRangeScript(t)
 	dst := t.TempDir()
@@ -101,6 +101,7 @@ func runFetchPRRange(t *testing.T, src string) (string, string, string, string, 
 	head := prGit(t, src, nil, "rev-parse", "pr")
 	cmd := exec.Command("sh", script, dst, base, head)
 	cmd.Env = append(gittest.HermeticEnv(t.TempDir()), "GH_TOKEN=fetch-pr-range-canary")
+	cmd.Env = append(cmd.Env, extraEnv...)
 	out, err := cmd.CombinedOutput()
 	return dst, base, head, string(out), err
 }
@@ -143,5 +144,75 @@ func TestFetchPRRangeWithoutCommonAncestorFails(t *testing.T) {
 	}
 	if got := prGit(t, dst, nil, "rev-parse", "--is-shallow-repository"); got != "false" {
 		t.Fatalf("failed before reaching the whole history: %s", got)
+	}
+}
+
+// A fetch must not leave automatic maintenance racing with the caller's
+// teardown. A wrapper logs the fetch arguments from the script itself, so
+// fixture setup and trace formats cannot affect the assertion.
+func TestFetchPRRangeDoesNotStartAutomaticMaintenance(t *testing.T) {
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git binary not on PATH")
+	}
+	realGit, err = filepath.Abs(realGit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := t.TempDir()
+	wrapper := filepath.Join(tools, "git")
+	const wrapperScript = `#!/bin/sh
+is_fetch=0
+for arg in "$@"; do
+	if [ "$arg" = "fetch" ]; then is_fetch=1; break; fi
+done
+if [ "$is_fetch" = 1 ]; then
+	for arg in "$@"; do printf '%s\n' "$arg" >> "$GIT_FETCH_LOG"; done
+	printf '%s\n' "--" >> "$GIT_FETCH_LOG"
+fi
+exec "$REAL_GIT" "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(wrapperScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "fetch-args.log")
+	src := longOrigin(t, 50, 0)
+	_, _, _, out, err := runFetchPRRange(t, src,
+		"PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"REAL_GIT="+realGit,
+		"GIT_FETCH_LOG="+logPath,
+	)
+	if err == nil || !strings.Contains(out, "não têm ancestral comum") {
+		t.Fatalf("unrelated histories: %v\n%s", err, out)
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		t.Fatal("script did not call git fetch")
+	}
+	fetches := 0
+	for _, block := range strings.Split(strings.TrimSuffix(string(raw), "--\n"), "--\n") {
+		args := strings.Split(strings.TrimSuffix(block, "\n"), "\n")
+		hasFetch, hasNoAuto := false, false
+		for _, arg := range args {
+			if arg == "fetch" {
+				hasFetch = true
+			}
+			if arg == "--no-auto-maintenance" {
+				hasNoAuto = true
+			}
+		}
+		if !hasFetch {
+			t.Fatalf("wrapper recorded a git invocation that is not a fetch: %q", args)
+		}
+		fetches++
+		if !hasNoAuto {
+			t.Errorf("git fetch without --no-auto-maintenance: %q", args)
+		}
+	}
+	if fetches == 0 {
+		t.Fatal("script did not call git fetch")
 	}
 }
