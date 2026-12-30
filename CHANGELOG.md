@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- O plugin opcional `cve_triage` compara os manifestos da PR com a base e consulta o cve.now por ID público. Se o Trivy falhar ou o relatório for inválido, a triagem fica inconclusiva sem alterar o parecer ou o gate.
+- O plugin opcional `cve_triage` compara manifestos da PR com a base e consulta o cve.now por ID público. Trivy com falha, relatório inválido ou cópia incompleta de manifestos deixa a triagem inconclusiva, sem alterar o parecer ou o gate.
 - A revisão local por MCP é opcional: as PRs de card usam o CI do repositório, e a autorrevisão obrigatória do Aurum permanece no lote `dev -> main`.
 - A busca do histórico da PR não dispara manutenção automática do Git em segundo plano a cada rodada; evita a disputa com a limpeza do checkout que derrubava o CI.
 
